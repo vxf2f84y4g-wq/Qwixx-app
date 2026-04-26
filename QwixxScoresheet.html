@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Qwixx</title>
+
+<style>
+body { font-family: Arial; text-align:center; background:#f4f4f4; }
+
+.row {
+  display:flex;
+  justify-content:center;
+  flex-wrap:wrap;
+  margin:6px 0;
+}
+
+.box {
+  width:30px;
+  height:30px;
+  border:1px solid black;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  margin:2px;
+  cursor:pointer;
+  background:white;
+}
+
+.box.active {
+  background:black;
+  color:white;
+}
+
+.red { background:#ffdddd; }
+.yellow { background:#fff5cc; }
+.green { background:#ddffdd; }
+.blue { background:#dde5ff; }
+
+.divider {
+  width: 2px;
+  background: black;
+  margin: 0 4px;
+  align-self: stretch;
+}
+
+.score-row {
+  display:flex;
+  justify-content:center;
+  margin-top:10px;
+}
+
+.score-box {
+  width:60px;
+  padding:8px;
+  margin:4px;
+  border-radius:6px;
+  font-weight:bold;
+}
+
+.penalties {
+  display:flex;
+  justify-content:center;
+  margin-top:10px;
+}
+
+.penalty-box {
+  width:25px;
+  height:25px;
+  border:1px solid black;
+  margin:3px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+
+.penalty-box.active {
+  background:black;
+  color:white;
+}
+
+.total {
+  font-size:22px;
+  margin-top:10px;
+  font-weight:bold;
+}
+</style>
+</head>
+
+<body>
+
+<h2>Qwixx</h2>
+
+<button onclick="setMode('normal')">Normal</button>
+<button onclick="setMode('deluxe')">Deluxe</button>
+
+<input placeholder="Player name">
+
+<div id="board"></div>
+
+<!-- PENALTIES -->
+<div class="penalties" id="penalties"></div>
+
+<button onclick="addPenalty()">Add Penalty</button>
+<button onclick="undo()">Undo</button>
+
+<!-- SCORES -->
+<div class="score-row">
+  <div id="redScore" class="score-box red">0</div>
+  <div id="yellowScore" class="score-box yellow">0</div>
+  <div id="greenScore" class="score-box green">0</div>
+  <div id="blueScore" class="score-box blue">0</div>
+</div>
+
+<div class="total" id="totalScore">Total: 0</div>
+
+<script>
+
+let mode = "normal";
+
+function setMode(m) {
+  mode = m;
+  render();
+}
+
+const scoreMap = [0,1,3,6,10,15,21,28,36,45,55,66,78];
+
+const normalRows = {
+  red: "RRRRRRRRRRRR",
+  yellow: "YYYYYYYYYYYY",
+  green: "GGGGGGGGGGGG",
+  blue: "BBBBBBBBBBBB"
+};
+
+const deluxeRows = {
+  red:   "YYYBBBGGGRRR",
+  yellow:"RRGGGGBBYYYY",
+  green: "BBBYYYRRRGGG",
+  blue:  "GGRRRRYYBBBB"
+};
+
+const colorMap = {
+  Y: "#fff5cc",
+  R: "#ffdddd",
+  G: "#ddffdd",
+  B: "#dde5ff"
+};
+
+let history = [];
+
+let player = {
+  red: new Array(11).fill(false),
+  yellow: new Array(11).fill(false),
+  green: new Array(11).fill(false),
+  blue: new Array(11).fill(false),
+  penalty: 0,
+  locked: {
+    red: false,
+    yellow: false,
+    green: false,
+    blue: false
+  },
+  lockBox: {
+    red: false,
+    yellow: false,
+    green: false,
+    blue: false
+  }
+};
+
+const rows = {
+  red:   [2,3,4,5,6,7,8,9,10,11,12],
+  yellow:[2,3,4,5,6,7,8,9,10,11,12],
+  green: [12,11,10,9,8,7,6,5,4,3,2],
+  blue:  [12,11,10,9,8,7,6,5,4,3,2]
+};
+
+function toggle(color, index) {
+
+  if (player.locked[color]) return;
+
+  const isFinalColumn = index === 10;
+  const count = player[color].filter(x => x).length;
+
+  // ❌ block final column until 5 Xs
+  if (isFinalColumn && count < 5) return;
+
+  // enforce left → right rule
+  const lastIndex = player[color].lastIndexOf(true);
+  if (lastIndex !== -1 && index < lastIndex) return;
+
+  // mark X
+  player[color][index] = true;
+
+  // ⚡ AUTO LOCK when final column is used
+  if (isFinalColumn) {
+    player.locked[color] = true;
+  }
+
+  history.push({ type: "mark", color, index });
+
+  render();
+}
+
+
+function addPenalty() {
+  if (player.penalty >= 4) return;
+
+  player.penalty++;
+  history.push({ type: "penalty" });
+
+  render();
+}
+
+function undo() {
+  const last = history.pop();
+  if (!last) return;
+
+  if (last.type === "mark") {
+    // remove the X
+    player[last.color][last.index] = false;
+
+    // 🔥 if it was the final column, also UNLOCK
+    if (last.index === 10) {
+      player.locked[last.color] = false;
+    }
+  }
+
+  if (last.type === "penalty") {
+    player.penalty--;
+  }
+
+  render();
+}
+
+function calcRow(arr, color) {
+  const count = arr.filter(x => x).length;
+
+  // add +1 if row is locked
+  const totalXs = count + (player.locked[color] ? 1 : 0);
+
+  return scoreMap[totalXs];
+}
+
+function calcTotal() {
+  return calcRow(player.red, "red")
+       + calcRow(player.yellow, "yellow")
+       + calcRow(player.green, "green")
+       + calcRow(player.blue, "blue")
+       - (player.penalty * 5);
+}
+
+function render() {
+  if (mode === "normal") {
+    renderNormal();
+  } else {
+    renderDeluxe();
+  }
+}
+
+function renderDeluxe() {
+
+  const board = document.getElementById("board");
+  board.innerHTML = "";
+
+  const numbers = {
+    red:   [2,3,4,5,6,7,8,9,10,11,12,""],
+    yellow:[2,3,4,5,6,7,8,9,10,11,12,""],
+    green: [12,11,10,9,8,7,6,5,4,3,2,""],
+    blue:  [12,11,10,9,8,7,6,5,4,3,2,""]
+  };
+
+  const deluxeRows = {
+    red:   "YYYBBBGGGRRR",
+    yellow:"RRGGGGBBYYYY",
+    green: "BBBYYYRRRGGG",
+    blue:  "GGRRRRYYBBBB"
+  };
+
+  const colorMap = {
+    Y: "#fff5cc",
+    R: "#ffdddd",
+    G: "#ddffdd",
+    B: "#dde5ff"
+  };
+
+  for (let color in deluxeRows) {
+
+    const div = document.createElement("div");
+    div.className = "row";
+
+    const pattern = deluxeRows[color].split("");
+
+    for (let i = 0; i < 12; i++) {
+
+      // 🔥 DIVIDER BETWEEN 9 and 10
+      if (i === 10) {
+        const divider = document.createElement("div");
+        divider.className = "divider";
+        div.appendChild(divider);
+      }
+
+      const box = document.createElement("div");
+      box.className = "box";
+
+      const isLockColumn = (i === 11);
+
+      // background color (safe fallback included)
+      const patternColor = pattern[i] || "B";
+      box.style.background = colorMap[patternColor] || "#ccc";
+
+      // text content
+      if (isLockColumn) {
+        box.innerText = "🔒";
+      } else {
+        box.innerText = numbers[color][i] ?? "";
+      }
+
+      // click behavior
+      box.onclick = () => toggle(color, i);
+
+      // lock column rules
+      if (isLockColumn) {
+
+        const count = player[color].filter(x => x).length;
+
+        if (count < 5 && !player[color].locked) {
+          box.style.opacity = "0.3";
+          box.style.pointerEvents = "none";
+        }
+
+        if (player.locked[color]) {
+          box.style.background = "black";
+          box.style.color = "white";
+        }
+      }
+
+      // active X state
+      if (player[color][i]) {
+        box.classList.add("active");
+      }
+
+      div.appendChild(box);
+    }
+
+    board.appendChild(div);
+  }
+
+  // ===== penalties =====
+  const penDiv = document.getElementById("penalties");
+  penDiv.innerHTML = "";
+
+  for (let i = 0; i < 4; i++) {
+    const box = document.createElement("div");
+    box.className = "penalty-box " + (i < player.penalty ? "active" : "");
+    box.innerText = "X";
+    penDiv.appendChild(box);
+  }
+
+  // ===== scores =====
+  document.getElementById("redScore").innerText = calcRow(player.red, "red");
+  document.getElementById("yellowScore").innerText = calcRow(player.yellow, "yellow");
+  document.getElementById("greenScore").innerText = calcRow(player.green, "green");
+  document.getElementById("blueScore").innerText = calcRow(player.blue, "blue");
+
+  document.getElementById("totalScore").innerText =
+    "Total: " + calcTotal();
+}
+
+function renderNormal() {
+
+  const board = document.getElementById("board");
+  board.innerHTML = "";
+
+  const numbers = {
+    red:   [2,3,4,5,6,7,8,9,10,11,12,""],
+    yellow:[2,3,4,5,6,7,8,9,10,11,12,""],
+    green: [12,11,10,9,8,7,6,5,4,3,2,""],
+    blue:  [12,11,10,9,8,7,6,5,4,3,2,""]
+  };
+
+const normalRows = {
+  red: "RRRRRRRRRRRR",
+  yellow: "YYYYYYYYYYYY",
+  green: "GGGGGGGGGGGG",
+  blue: "BBBBBBBBBBBB"
+};
+
+  const colorMap = {
+    Y: "#fff5cc",
+    R: "#ffdddd",
+    G: "#ddffdd",
+    B: "#dde5ff"
+  };
+
+  for (let color in normalRows) {
+
+    const div = document.createElement("div");
+    div.className = "row";
+
+    const pattern = normalRows[color].split("");
+
+    for (let i = 0; i < 12; i++) {
+
+      // 🔥 DIVIDER BETWEEN 9 and 10
+      if (i === 10) {
+        const divider = document.createElement("div");
+        divider.className = "divider";
+        div.appendChild(divider);
+      }
+
+      const box = document.createElement("div");
+      box.className = "box";
+
+      const isLockColumn = (i === 11);
+
+      // background color (safe fallback included)
+      const patternColor = pattern[i] || "B";
+      box.style.background = colorMap[patternColor] || "#ccc";
+
+      // text content
+      if (isLockColumn) {
+        box.innerText = "🔒";
+      } else {
+        box.innerText = numbers[color][i] ?? "";
+      }
+
+      // click behavior
+      box.onclick = () => toggle(color, i);
+
+      // lock column rules
+      if (isLockColumn) {
+
+        const count = player[color].filter(x => x).length;
+
+        if (count < 5 && !player[color].locked) {
+          box.style.opacity = "0.3";
+          box.style.pointerEvents = "none";
+        }
+
+        if (player.locked[color]) {
+          box.style.background = "black";
+          box.style.color = "white";
+        }
+      }
+
+      // active X state
+      if (player[color][i]) {
+        box.classList.add("active");
+      }
+
+      div.appendChild(box);
+    }
+
+    board.appendChild(div);
+  }
+
+  // ===== penalties =====
+  const penDiv = document.getElementById("penalties");
+  penDiv.innerHTML = "";
+
+  for (let i = 0; i < 4; i++) {
+    const box = document.createElement("div");
+    box.className = "penalty-box " + (i < player.penalty ? "active" : "");
+    box.innerText = "X";
+    penDiv.appendChild(box);
+  }
+
+  // ===== scores =====
+  document.getElementById("redScore").innerText = calcRow(player.red, "red");
+  document.getElementById("yellowScore").innerText = calcRow(player.yellow, "yellow");
+  document.getElementById("greenScore").innerText = calcRow(player.green, "green");
+  document.getElementById("blueScore").innerText = calcRow(player.blue, "blue");
+
+  document.getElementById("totalScore").innerText =
+    "Total: " + calcTotal();
+}
+
+render();
+
+</script>
+
+</body>
+</html>
